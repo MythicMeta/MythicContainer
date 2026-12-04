@@ -1,64 +1,35 @@
 package cryptoproviderstructs
 
 import (
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"strings"
 	"time"
 )
 
-var (
-	ErrInvalidInput       = errors.New("invalid crypto provider state request")
-	ErrNotFound           = errors.New("crypto provider state or result not found")
-	ErrPreconditionFailed = errors.New("crypto provider state does not match the commit's expectation")
-	ErrRequestConflict    = errors.New("crypto provider request ID has a different input digest")
-)
-
-// PreconditionError names the row whose expectation failed. errors.Is matches
-// it to ErrPreconditionFailed.
-type PreconditionError struct {
-	StateID string
-}
-
-func (e *PreconditionError) Error() string {
-	return fmt.Sprintf("crypto provider state %q does not match the commit's expectation", e.StateID)
-}
-
-func (e *PreconditionError) Is(target error) bool { return target == ErrPreconditionFailed }
-
+// Storage failure codes. invalid_input, precondition_failed, request_conflict
+// and unauthorized mean nothing was applied; internal_error is uncertain.
 const (
-	MaxNamespaceBytes    = 128
-	MaxStateIDBytes      = 256
-	MaxRequestIDBytes    = 128
-	MaxStateBlobBytes    = 16 << 20
-	MaxProviderJSONBytes = 1 << 20
-	// Results include base64-encoded message bytes and the provider reply JSON.
-	MaxResultBytes = 64 << 20
-	// MaxCommitRows bounds the distinct state IDs one commit names across its
-	// expectations, writes and result.
-	MaxCommitRows = 64
-	// MaxCommitWriteBytes bounds the decoded state_blob and provider_json bytes
-	// of all writes in one commit. The result has its own MaxResultBytes limit.
-	MaxCommitWriteBytes = 32 << 20
+	StorageInvalidInput       = "invalid_input"
+	StorageNotFound           = "not_found"
+	StoragePreconditionFailed = "precondition_failed"
+	StorageRequestConflict    = "request_conflict"
+	StorageInternalError      = "internal_error"
+	StorageUnauthorized       = "unauthorized"
 )
 
-// StateKey identifies one provider-owned state object. The authenticated provider
-// ID is always a separate method argument, never supplied by this object.
+// StateKey identifies one provider-owned state row.
 type StateKey struct {
-	Namespace string `json:"namespace" db:"namespace"`
-	StateID   string `json:"state_id" db:"state_id"`
+	Namespace string `json:"namespace"`
+	StateID   string `json:"state_id"`
 }
 
 // StoredState is one row as load returns it. Revision is 1 after the row's
 // first write and increases by one with each later write.
 type StoredState struct {
 	StateKey
-	StateBlob    []byte          `json:"state_blob" db:"state_blob"`
-	ProviderJSON json.RawMessage `json:"provider_json" db:"provider_json"`
-	Revision     int64           `json:"revision" db:"revision"`
-	UpdatedAt    time.Time       `json:"updated_at" db:"updated_at"`
+	StateBlob    []byte          `json:"state_blob"`
+	ProviderJSON json.RawMessage `json:"provider_json"`
+	Revision     int64           `json:"revision"`
+	UpdatedAt    time.Time       `json:"updated_at"`
 }
 
 // Expectation is a condition on one row that must hold when a commit applies:
@@ -109,19 +80,21 @@ type CommitResult struct {
 	Cached    bool            `json:"cached"`
 }
 
+// LookupResultRequest is the input of get_result.
 type LookupResultRequest struct {
 	StateKey
 	RequestID   string `json:"request_id"`
 	InputDigest string `json:"input_digest"`
 }
 
+// OperationResult is a result as get_result returns it.
 type OperationResult struct {
 	StateKey
-	RequestID   string          `json:"request_id" db:"request_id"`
-	InputDigest string          `json:"input_digest" db:"input_digest"`
-	Result      json.RawMessage `json:"result" db:"result"`
-	Revision    int64           `json:"revision" db:"revision"`
-	CreatedAt   time.Time       `json:"created_at" db:"created_at"`
+	RequestID   string          `json:"request_id"`
+	InputDigest string          `json:"input_digest"`
+	Result      json.RawMessage `json:"result"`
+	Revision    int64           `json:"revision"`
+	CreatedAt   time.Time       `json:"created_at"`
 }
 
 // StorageFailure is the error object of a failed storage response. StateID is
@@ -133,141 +106,3 @@ type StorageFailure struct {
 }
 
 func (f *StorageFailure) Error() string { return f.Code + ": " + f.Message }
-
-// NewStorageFailure maps a storage error to its wire code.
-func NewStorageFailure(err error) *StorageFailure {
-	failure := &StorageFailure{Code: "internal_error", Message: "crypto provider storage unavailable"}
-	for _, entry := range []struct {
-		cause error
-		code  string
-	}{
-		{ErrInvalidInput, "invalid_input"}, {ErrNotFound, "not_found"},
-		{ErrPreconditionFailed, "precondition_failed"}, {ErrRequestConflict, "request_conflict"},
-	} {
-		if errors.Is(err, entry.cause) {
-			failure.Code, failure.Message = entry.code, entry.cause.Error()
-			break
-		}
-	}
-	var precondition *PreconditionError
-	if errors.As(err, &precondition) {
-		failure.Message, failure.StateID = precondition.Error(), precondition.StateID
-	}
-	var syntax *json.SyntaxError
-	var typeError *json.UnmarshalTypeError
-	if errors.As(err, &syntax) || errors.As(err, &typeError) {
-		failure.Code, failure.Message = "invalid_input", "invalid crypto provider storage input"
-	}
-	return failure
-}
-
-func (k StateKey) Validate() error {
-	if !validIdentifier(k.Namespace, MaxNamespaceBytes) || !validIdentifier(k.StateID, MaxStateIDBytes) {
-		return ErrInvalidInput
-	}
-	return nil
-}
-
-func (r LookupResultRequest) Validate() error {
-	if err := r.StateKey.Validate(); err != nil {
-		return err
-	}
-	if !validIdentifier(r.RequestID, MaxRequestIDBytes) || !validDigest(r.InputDigest) {
-		return ErrInvalidInput
-	}
-	return nil
-}
-
-// Validate checks every rule and limit that does not need the database.
-func (r CommitRequest) Validate() error {
-	if !validIdentifier(r.Namespace, MaxNamespaceBytes) || len(r.Writes) == 0 && r.Result == nil {
-		return ErrInvalidInput
-	}
-	rows := make(map[string]struct{})
-	name := func(stateID string) error {
-		if !validIdentifier(stateID, MaxStateIDBytes) {
-			return ErrInvalidInput
-		}
-		rows[stateID] = struct{}{}
-		if len(rows) > MaxCommitRows {
-			return ErrInvalidInput
-		}
-		return nil
-	}
-	expected := make(map[string]struct{}, len(r.Expect))
-	for _, e := range r.Expect {
-		if err := name(e.StateID); err != nil {
-			return err
-		}
-		if _, duplicate := expected[e.StateID]; duplicate || e.Absent == (e.Revision != 0) || e.Revision < 0 {
-			return ErrInvalidInput
-		}
-		expected[e.StateID] = struct{}{}
-	}
-	written := make(map[string]struct{}, len(r.Writes))
-	total := 0
-	for _, w := range r.Writes {
-		if err := name(w.StateID); err != nil {
-			return err
-		}
-		if _, duplicate := written[w.StateID]; duplicate {
-			return ErrInvalidInput
-		}
-		written[w.StateID] = struct{}{}
-		if _, err := NormalizeProviderJSON(w.StateBlob, w.ProviderJSON); err != nil {
-			return err
-		}
-		total += len(w.StateBlob) + len(w.ProviderJSON)
-		if total > MaxCommitWriteBytes {
-			return ErrInvalidInput
-		}
-	}
-	if r.Result != nil {
-		if err := name(r.Result.StateID); err != nil {
-			return err
-		}
-		lookup := LookupResultRequest{StateKey: StateKey{Namespace: r.Namespace, StateID: r.Result.StateID}, RequestID: r.Result.RequestID, InputDigest: r.Result.InputDigest}
-		if err := lookup.Validate(); err != nil {
-			return err
-		}
-		if len(r.Result.Result) == 0 || len(r.Result.Result) > MaxResultBytes || !json.Valid(r.Result.Result) {
-			return ErrInvalidInput
-		}
-	}
-	return nil
-}
-
-// NormalizeProviderJSON checks one row's limits and returns its provider JSON,
-// with {} for an omitted value.
-func NormalizeProviderJSON(blob []byte, providerJSON json.RawMessage) (json.RawMessage, error) {
-	if len(blob) > MaxStateBlobBytes || len(providerJSON) > MaxProviderJSONBytes {
-		return nil, ErrInvalidInput
-	}
-	if len(providerJSON) == 0 {
-		return json.RawMessage(`{}`), nil
-	}
-	if !json.Valid(providerJSON) || strings.TrimSpace(string(providerJSON))[0] != '{' {
-		return nil, ErrInvalidInput
-	}
-	return providerJSON, nil
-}
-
-func validIdentifier(value string, limit int) bool {
-	if value == "" || len(value) > limit {
-		return false
-	}
-	for _, c := range value {
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune("._:/-", c)) {
-			return false
-		}
-	}
-	return true
-}
-
-func validDigest(digest string) bool {
-	if len(digest) != 64 || digest != strings.ToLower(digest) {
-		return false
-	}
-	_, err := hex.DecodeString(digest)
-	return err == nil
-}

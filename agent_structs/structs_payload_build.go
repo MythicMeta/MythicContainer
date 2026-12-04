@@ -2,7 +2,6 @@ package agentstructs
 
 import (
 	"fmt"
-	"github.com/MythicMeta/MythicContainer/cryptoproviderstructs"
 	"github.com/mitchellh/mapstructure"
 )
 import "errors"
@@ -54,19 +53,8 @@ type CryptoArg struct {
 	EncKey string `json:"enc_key" mapstructure:"enc_key"`
 	DecKey string `json:"dec_key" mapstructure:"dec_key"`
 	// ProviderConfig - For a provider:<service>:<scheme> selection, the provider's build configuration as padded
-	// standard base64. Use DecodeProviderConfig to recover its exact bytes. EncKey and DecKey are empty for such a selection.
+	// standard base64; EncKey and DecKey are empty. See cryptoproviderstructs.ParseSelection and DecodeProviderConfig.
 	ProviderConfig string `json:"provider_config,omitempty" mapstructure:"provider_config"`
-}
-
-// ProviderSelection parses Value as an external crypto provider selection. external is false for
-// Mythic's built-in crypto types; a value beginning with "provider:" that is malformed returns an error.
-func (arg CryptoArg) ProviderSelection() (service string, scheme string, external bool, err error) {
-	return cryptoproviderstructs.ParseSelection(arg.Value)
-}
-
-// DecodeProviderConfig returns the provider's exact build configuration bytes, or nil when it supplied none.
-func (arg CryptoArg) DecodeProviderConfig() ([]byte, error) {
-	return cryptoproviderstructs.DecodeProviderConfig(arg.ProviderConfig)
 }
 
 func (arg *PayloadBuildC2Profile) GetArg(name string) (interface{}, error) {

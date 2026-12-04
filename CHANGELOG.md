@@ -8,14 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Added the `cryptoproviderstructs` package with Mythic's external crypto provider API v1 contract
-  - Request, response, capability and storage types with the same validation the Mythic server applies
-  - `ParseSelection` for `provider:<service>:<scheme>` crypto selections and `ValidateSupportedSchemes` for payload declarations
-- Added `SupportedCryptoSchemes` to `agentstructs.PayloadType`
-  - Declares the bare provider scheme names a payload type can build for; omitted from the sync message when empty
-- Added `ProviderConfig` to `agentstructs.CryptoArg` and `c2structs.CryptoArg`
-  - `DecodeProviderConfig()` returns the selected provider's exact build configuration bytes
-  - `ProviderSelection()` parses the selected value as a provider selection
+- Added the `cryptoproviderstructs` package with the message types of Mythic's external crypto provider API
+  - `ParseSelection` parses `provider:<service>:<scheme>` selections; `DecodeProviderConfig` decodes a build's `provider_config`
+- Added `SupportedCryptoSchemes` to `agentstructs.PayloadType` and `ProviderConfig` to `agentstructs.CryptoArg`
 
 ## [v1.6.4] - 2026-03-12
 

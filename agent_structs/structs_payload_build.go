@@ -52,6 +52,9 @@ type CryptoArg struct {
 	Value  string `json:"value" mapstructure:"value"`
 	EncKey string `json:"enc_key" mapstructure:"enc_key"`
 	DecKey string `json:"dec_key" mapstructure:"dec_key"`
+	// ProviderConfig - For a provider:<service>:<scheme> selection, the provider's build configuration as padded
+	// standard base64; EncKey and DecKey are empty. See cryptoproviderstructs.ParseSelection and DecodeProviderConfig.
+	ProviderConfig string `json:"provider_config,omitempty" mapstructure:"provider_config"`
 }
 
 func (arg *PayloadBuildC2Profile) GetArg(name string) (interface{}, error) {

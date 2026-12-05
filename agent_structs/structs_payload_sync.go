@@ -192,6 +192,10 @@ type PayloadType struct {
 	Description string `json:"description"`
 	// SupportedC2Profiles - The names of the c2 profiles that this payload type supports
 	SupportedC2Profiles []string `json:"supported_c2_profiles"`
+	// SupportedCryptoSchemes - The external crypto provider schemes this payload type can build for, such as "example".
+	// Mythic offers provider:<service>:<scheme> crypto selections only for schemes listed here. Each entry is a bare
+	// scheme name. Leave it empty if the payload type supports no external crypto providers.
+	SupportedCryptoSchemes []string `json:"supported_crypto_schemes,omitempty"`
 	// TranslationContainerName - If this payload type uses a translation container, this should be the name of that service
 	TranslationContainerName string `json:"translation_container_name"`
 	// MythicEncryptsData - If this is True, then Mythic will handle encryption/decryption in messages. If this is false, mythic expects your payload type to have a translation container to handle encryption/decryption on your behalf
